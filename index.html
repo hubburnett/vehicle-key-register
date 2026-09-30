@@ -138,7 +138,7 @@
       <img src="hub_logo.png" onerror="this.style.display='none';" alt="HUB LOGO">
       <h2>VEHICLE KEYS SIGN IN / SIGN OUT REGISTER</h2>
       <button id="continueBtn" style="margin-top:20px;">Tap to Continue</button>     
-      <p style="margin-top: 40px; font-size: 0.9rem; color: #888;">v1.14.7</p>
+      <p style="margin-top: 40px; font-size: 0.9rem; color: #888;">v1.14.8</p>
     </div>
 
     <div id="mainInterface">
@@ -368,7 +368,33 @@
       return (a ? formatTime(a) : "?") + " - " + (b ? formatTime(b) : "?");
     }
 
-    function sproeFirstName(s) { return (s || "").replace(/^\s+/, "").split(/\s+/)[0].toLowerCase(); }
+    // The sign-out name is free text ("Cohan", "cohan r", "Rees, Cohan", "Cohen") while the
+    // roster holds "First Last". Compare word by word, ignoring case/punctuation, and
+    // tolerate a one-letter typo or a shortened first name ("Sam" / "Samuel").
+    function sproeWords(s) {
+      var t = (s || "").toLowerCase().replace(/['’\-]/g, "").replace(/[^a-z\s]/g, " ");
+      var parts = t.split(/\s+/), out = [];
+      for (var i = 0; i < parts.length; i++) if (parts[i]) out.push(parts[i]);
+      return out;
+    }
+    function sproeSameWord(a, b) {
+      if (!a || !b) return false;
+      if (a === b) return true;
+      if (a.length >= 3 && b.length >= 3 && (a.indexOf(b) === 0 || b.indexOf(a) === 0)) return true;
+      if (a.length < 4 || b.length < 4 || Math.abs(a.length - b.length) > 1) return false;
+      var i = 0;
+      while (i < a.length && i < b.length && a.charAt(i) === b.charAt(i)) i++;
+      var ra = a.slice(i), rb = b.slice(i);   // one substitution, insertion or deletion
+      return ra.slice(1) === rb.slice(1) || ra.slice(1) === rb || ra === rb.slice(1);
+    }
+    // true when the typed sign-out name plausibly refers to the rostered worker
+    function sproeSameWorker(typedName, rosterName) {
+      var t = sproeWords(typedName), w = sproeWords(rosterName);
+      if (!t.length || !w.length) return false;
+      if (sproeSameWord(t[0], w[0])) return true;                      // "Cohan", "Cohan R", "Cohan Rees"
+      return t.length > 1 && w.length > 1 &&                           // "Rees, Cohan" / "Rees Cohan"
+             sproeSameWord(t[t.length - 1], w[0]) && sproeSameWord(t[0], w[w.length - 1]);
+    }
 
     // Roster-view date helpers (old-iPad-safe; no Intl/toLocale).
     function sproeDateKey(d) { return d.getFullYear() + "-" + pad2(d.getMonth()+1) + "-" + pad2(d.getDate()); }
@@ -396,12 +422,11 @@
       var now = new Date();
       var end = new Date(now.getTime() + SPROE_LOOKAHEAD_HOURS * 3600000);
       var q = "?at=" + encodeURIComponent(sproeIso(now)) + "&to=" + encodeURIComponent(sproeIso(end));
-      var mine = sproeFirstName(signeeName);
       sproeApiGet("/api/v1/vehicles/" + vid + "/availability" + q, function(err, data) {
         if (err || !data || data.available) return cb(null);   // fail-open / free
         var others = [];
         for (var i = 0; i < data.conflicts.length; i++) {
-          if (sproeFirstName(data.conflicts[i].worker) !== mine) others.push(data.conflicts[i]);
+          if (!sproeSameWorker(signeeName, data.conflicts[i].worker)) others.push(data.conflicts[i]);
         }
         cb(others.length ? others : null);   // null when every booking is the signee's own
       });
