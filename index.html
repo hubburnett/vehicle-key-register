@@ -138,7 +138,7 @@
       <img src="hub_logo.png" onerror="this.style.display='none';" alt="HUB LOGO">
       <h2>VEHICLE KEYS SIGN IN / SIGN OUT REGISTER</h2>
       <button id="continueBtn" style="margin-top:20px;">Tap to Continue</button>     
-      <p style="margin-top: 40px; font-size: 0.9rem; color: #888;">v1.14.8</p>
+      <p style="margin-top: 40px; font-size: 0.9rem; color: #888;">v1.14.9</p>
     </div>
 
     <div id="mainInterface">
@@ -690,38 +690,77 @@
     }
 
     // --- 5. DATA SYNC ---
-    db.collection("keyLogs").orderBy("timestamp", "desc").limit(60).onSnapshot(function(snapshot) {
-      logData = [];
-      vehicles = {
+    // The log viewer shows the latest 60 entries. Keys out come from a separate
+    // listener on every entry not yet signed in, so an old sign-out never drops off
+    // the "Sign In" list just because 60 newer entries came after it.
+    var openEntries = null; // null until the open-keys listener answers
+    var recentEntries = [];
+
+    function emptyVehicles() {
+      return {
         "HiAce Bus - 656 GG4": [],
         "Outlander - 717 AM3": [],
         "Outlander - 402 LG5": [],
         "Meals on Wheels": [],
         "Personal Vehicle": []
       };
+    }
+
+    function entryTime(e) {
+      var t = e.timestamp;
+      if (t && typeof t.toMillis === 'function') return t.toMillis();
+      return 0;
+    }
+
+    function rebuildKeysOut() {
+      // Fall back to the latest 60 if the open-keys listener isn't available.
+      var source = openEntries !== null ? openEntries : recentEntries.filter(function(e) { return e["Date In"] === ""; });
+      source = source.slice().sort(function(a, b) { return entryTime(b) - entryTime(a); });
+      vehicles = emptyVehicles();
       keysOut = {};
+      for (var i = 0; i < source.length; i++) {
+        var e = source[i];
+        if (vehicles[e.Vehicle]) vehicles[e.Vehicle].push(e.Name);
+        keysOut[e.id] = {
+          Name: e.Name,
+          Participant: e.Participant,
+          Vehicle: e.Vehicle
+        };
+      }
+      updateReturnNames();
+    }
+
+    db.collection("keyLogs").orderBy("timestamp", "desc").limit(60).onSnapshot(function(snapshot) {
+      logData = [];
+      recentEntries = [];
 
       snapshot.forEach(function(doc) {
         var e = doc.data();
         e.id = doc.id;
         logData.push(e);
-
-        if (e["Date In"] === "") {
-          if (vehicles[e.Vehicle]) vehicles[e.Vehicle].push(e.Name);
-          keysOut[doc.id] = {
-            Name: e.Name,
-            Participant: e.Participant,
-            Vehicle: e.Vehicle
-          };
-        }
+        recentEntries.push(e);
       });
-      
-      updateReturnNames();
+
+      if (openEntries === null) rebuildKeysOut();
       if (document.getElementById('logViewer').style.display === 'block') {
         renderLogTable();
       }
     }, function(error) {
       console.error("Error syncing keys:", error);
+    });
+
+    db.collection("keyLogs").where("Date In", "==", "").onSnapshot(function(snapshot) {
+      openEntries = [];
+      snapshot.forEach(function(doc) {
+        var e = doc.data();
+        e.id = doc.id;
+        openEntries.push(e);
+      });
+      rebuildKeysOut();
+    }, function(error) {
+      console.error("Error syncing open keys:", error);
+      openEntries = null;
+      rebuildKeysOut();
     });
 
     // --- 6. UI SETUP ---
